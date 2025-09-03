@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./graphlintlogo3.png" alt="GraphLint Logo" width="140" />
+  <img src="./graphlintlogo3.png" alt="GraphLint Logo" width="540" />
 </p>
 
 # GraphLint – Free, Stateless Edition
