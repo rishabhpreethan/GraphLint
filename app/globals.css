@@ -1,0 +1,65 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Pixelated theme variables */
+:root {
+  --background: #fafaf9; /* stone-50 */
+  --foreground: #0f172a; /* slate-900 */
+  --muted: #e5e7eb;      /* gray-200 */
+  --accent: #2563eb;     /* blue-600 */
+  --accent-2: #9333ea;   /* purple-600 */
+  --card: #ffffff;
+  --card-foreground: #111827;
+}
+
+html.dark {
+  --background: #0b1020;     /* deep navy */
+  --foreground: #e5e7eb;     /* gray-200 */
+  --muted: #1f2937;          /* gray-800 */
+  --accent: #60a5fa;         /* blue-400 */
+  --accent-2: #a78bfa;       /* violet-400 */
+  --card: #0f172a;           /* slate-900 */
+  --card-foreground: #e5e7eb;
+}
+
+/* Global document background and pixel-grid */
+body {
+  color: var(--foreground);
+  background-color: var(--background);
+  background-image: linear-gradient(var(--muted) 1px, transparent 1px),
+    linear-gradient(90deg, var(--muted) 1px, transparent 1px);
+  background-size: 16px 16px, 16px 16px; /* subtle pixel grid */
+  image-rendering: pixelated;
+}
+
+/* Card look with pixel border */
+.pixel-card {
+  background-color: var(--card);
+  color: var(--card-foreground);
+  box-shadow: 0 0 0 2px var(--muted), 0 0 0 4px rgba(0,0,0,0.04);
+  border-radius: 6px;
+}
+
+.pixel-button {
+  background: var(--accent);
+  color: white;
+  border: 2px solid #00000020;
+  box-shadow: 0 0 0 2px #00000010;
+  border-radius: 9999px;
+  transition: transform 0.15s ease, background-color 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+}
+
+.pixel-button-secondary {
+  background: var(--accent-2);
+  color: white;
+}
+
+.pixel-button:hover {
+  filter: brightness(1.05);
+  box-shadow: 0 0 0 2px #00000020, 0 6px 18px rgba(0,0,0,0.08);
+}
+
+.pixel-button:active {
+  transform: scale(0.98);
+}
