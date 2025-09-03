@@ -6,7 +6,7 @@
 
 GraphLint is an intelligent code review tool powered by static analysis and Gemini. It runs fully on Vercel’s free tier: no database, no queues, no vector DB, no paid services. Bring your own GitHub Personal Access Token (PAT) at runtime.
 
-## 🚀 Features
+## Features
 
 - **Static Analysis**: AST parsing, control-flow graphs, call graph analysis, code quality and security checks for JS/TS/Python.
 - **AI Suggestions (Free)**: On-the-fly embeddings (Gemini) with simple vector ranking in memory to propose concise, actionable suggestions.
@@ -18,7 +18,7 @@ GraphLint is an intelligent code review tool powered by static analysis and Gemi
 - **Modern UI**: Icon-only, rounded controls, tooltips, and a pixel-inspired theme with light/dark toggle.
 - **Serverless & Stateless**: Everything runs inside Next.js API routes in-memory.
 
-## 🏗️ Architecture (Stateless)
+## Architecture (Stateless)
 
 ```
 User → /analyze (form) ──▶ API /api/analyze-pr
@@ -38,7 +38,7 @@ User ▶ Apply Suggestion ──▶ API /api/apply-suggestion
 Limits added for free-tier friendliness:
 - Max files per PR: 20, max file size: 200KB, capped chunks/findings/suggestions.
 
-## 🛠️ Tech Stack
+## Tech Stack
 
 - **Frontend**: Next.js 14 (App Router), React, TypeScript, Tailwind CSS
 - **Static Analysis**: `acorn`, `acorn-walk`, `ts-morph`
@@ -46,7 +46,7 @@ Limits added for free-tier friendliness:
 - **GitHub**: Octokit via Personal Access Token provided at runtime
 - **Hosting**: Vercel (serverless functions)
 
-## 🔧 Environment
+## Environment
 
 Copy `.env.example` → `.env.local` and set:
 
@@ -56,7 +56,7 @@ GEMINI_API_KEY=your_gemini_api_key
 
 Note: GitHub PAT is entered in the UI at `/analyze`; it is not stored.
 
-## 🚀 Quick Start
+## Quick Start
 
 1) Install and run
 ```bash
@@ -73,7 +73,7 @@ npm run dev
 
 4) Click “Analyze” to see findings & AI suggestions. Optionally “Publish Review” to post to GitHub, or "Apply" to commit a suggestion to a branch.
 
-## 📁 Key Files
+## Key Files
 
 - `app/analyze/page.tsx` – Analyze UI with mode selector (PR/Repo/Compare/Local), suggestions, and actions
 - `app/api/analyze-pr/route.ts` – Fetch, analyze, embed, suggest – all in memory
@@ -89,7 +89,7 @@ npm run dev
 
 Legacy DB-backed pages like `app/dashboard/` are deprecated in this free edition. They will throw if used without a database.
 
-## 🗑️ Deprecated (Legacy, DB-backed)
+## Deprecated (Legacy, DB-backed)
 
 The following legacy endpoints/pages have been removed and now return 410 Gone to guide users to the stateless flow:
 
@@ -102,19 +102,19 @@ The following legacy endpoints/pages have been removed and now return 410 Gone t
 
 Use `/analyze` UI and `/api/analyze-pr` + `/api/publish` + `/api/apply-suggestion` (with GitHub PAT) instead.
 
-## 🧠 CS Concepts (Brief)
+## CS Concepts (Brief)
 
 - **AST/CFG/Call Graph**: Structural code understanding for findings and metrics
 - **Embeddings + Ranking**: Simple vector ranking in memory (cosine similarity)
 - **Guardrails**: Strict JSON schema and capped operations for predictable costs
 
-## 🎨 UI & Theming
+## UI & Theming
 
 - **Branding**: GraphLint logo shown in navbar and landing page.
 - **Theme**: Light/Dark modes with a pixel-inspired aesthetic and rounded icon buttons.
 - **Accessibility**: Buttons include `aria-label` and `title` where applicable.
 
 
-## 📄 License
+## License
 
 MIT License - see LICENSE file for details
