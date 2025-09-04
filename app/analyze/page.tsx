@@ -2,6 +2,12 @@
 
 import { useRef, useState } from 'react'
 import { CompareIcon, FolderIcon, GitPullRequestIcon, RepoIcon } from '@/components/Icons'
+import SeverityDonut from '@/components/graphs/SeverityDonut'
+import { toSarif } from '@/lib/analysis/adapters'
+import DependencyGraph from '@/components/graphs/DependencyGraph'
+import RiskScores from '@/components/graphs/RiskScores'
+import CallGraph from '@/components/graphs/CallGraph'
+import ControlFlow from '@/components/graphs/ControlFlow'
 
 type AnalysisResult = {
   pr?: { number: number; title: string; head: string }
@@ -31,6 +37,7 @@ export default function AnalyzePage() {
   const [error, setError] = useState<string | null>(null)
   const [data, setData] = useState<AnalysisResult | null>(null)
   const [search, setSearch] = useState("")
+  const [activeTab, setActiveTab] = useState<'lint' | 'graphs'>('lint')
   // finding context state
   const [contextOpen, setContextOpen] = useState<Record<string, Record<number, boolean>>>({})
   const [contextLoading, setContextLoading] = useState<Record<string, Record<number, boolean>>>({})
@@ -499,6 +506,27 @@ export default function AnalyzePage() {
     URL.revokeObjectURL(url)
   }
 
+  const exportSarif = () => {
+    if (!data) return
+    const sarif = toSarif((data as any))
+    const blob = new Blob([JSON.stringify(sarif, null, 2)], { type: 'application/sarif+json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    const name = data.pr
+      ? `analysis-pr-${data.pr.number}.sarif`
+      : data.repo
+      ? `analysis-repo-${data.repo.branch}.sarif`
+      : data.compare
+      ? `analysis-compare-${data.compare.base}-${data.compare.head}.sarif`
+      : data.local
+      ? `analysis-local-${Date.now()}.sarif`
+      : 'analysis.sarif'
+    a.download = name
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
   // Local AI suggestions using Gemini (client-side, with user-provided API key)
   const generateAISuggestions = async (apiKey: string, code: string, findings: any[], filename: string) => {
     const prompt = `You are reviewing a single source file named ${filename}. Based on the code and the static findings provided, propose up to 5 actionable improvements. For each improvement, output a short title (type), a one-sentence message, an optional explanation, and a small suggested code snippet if relevant. Prefer security, performance, and maintainability.`
@@ -932,6 +960,14 @@ export default function AnalyzePage() {
             )}
             {data && (
               <button
+                className="px-4 py-2 rounded border border-gray-300 dark:border-gray-700"
+                onClick={exportSarif}
+              >
+                Export SARIF
+              </button>
+            )}
+            {data && (
+              <button
                 className="px-4 py-2 rounded border border-gray-300 dark:border-gray-700 disabled:opacity-50"
                 onClick={exportPDF}
                 disabled={pdfLoading}
@@ -971,206 +1007,259 @@ export default function AnalyzePage() {
         )}
 
         {data && !loading && (
-          <div className="space-y-4">
-            {filteredResults().map((r) => (
-              <div key={r.filename} className="pixel-card p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <button
-                      onClick={() => toggleCollapsed(r.filename)}
-                      className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-700"
-                    >
-                      {collapsed[r.filename] ? 'Expand' : 'Collapse'}
-                    </button>
-                    <div className="text-sm font-semibold text-gray-800 dark:text-gray-100 truncate max-w-[60vw]" title={r.filename}>
-                      {r.filename}
-                    </div>
-                  </div>
-                </div>
+          <>
+            {/* Tabs */}
+            <div className="mt-2 mb-2 border-b border-gray-200 dark:border-gray-800">
+              <div className="flex gap-2">
+                <button
+                  className={`px-3 py-2 text-sm ${activeTab==='lint' ? 'pixel-button text-white rounded-t' : 'text-gray-700 dark:text-gray-300'}`}
+                  onClick={() => setActiveTab('lint')}
+                >
+                  Lint
+                </button>
+                <button
+                  className={`px-3 py-2 text-sm ${activeTab==='graphs' ? 'pixel-button text-white rounded-t' : 'text-gray-700 dark:text-gray-300'}`}
+                  onClick={() => setActiveTab('graphs')}
+                >
+                  Graphs
+                </button>
+              </div>
+            </div>
 
-                {!collapsed[r.filename] && (
-                  <div className="mt-3 space-y-3">
-                    <div className="flex items-center gap-1 text-[10px]">
-                      {Object.entries(countsBySeverity(r)).map(([k,v]) => (
-                        <span key={k} className={`px-1.5 py-0.5 rounded text-white ${v>0?'':'opacity-30'}`} style={{backgroundColor:
-                          k==='critical'? '#b91c1c': k==='high'? '#dc2626': k==='medium'? '#f59e0b': '#10b981'}}>
-                          {k[0].toUpperCase()+k.slice(1)}: {v}
-                        </span>
+            {activeTab === 'graphs' && (
+              <div className="pixel-card p-4 space-y-4">
+                <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-100">Severity Distribution</h3>
+                <SeverityDonut counts={overallSummary().counts as any} />
+                <div className="mt-4">
+                  <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-100 mb-2">Top issue hotspots</h3>
+                  <ul className="text-sm space-y-1">
+                    {data.results
+                      .map(r => ({
+                        file: r.filename,
+                        count: r.findings.filter((f: any) => ['critical','high','medium','low'].includes(String(f.severity||'').toLowerCase())).length,
+                      }))
+                      .sort((a,b) => b.count - a.count)
+                      .slice(0, 5)
+                      .map((it, idx) => (
+                        <li key={idx} className="flex items-center justify-between border border-gray-200 dark:border-gray-800 rounded px-2 py-1">
+                          <span className="truncate mr-2" title={it.file}>{it.file}</span>
+                          <span className="text-xs text-gray-600 dark:text-gray-400">{it.count} issues</span>
+                        </li>
                       ))}
+                  </ul>
+                </div>
+                {/* New graphs */}
+                <DependencyGraph data={data as any} />
+                <RiskScores data={data as any} />
+                <CallGraph data={data as any} />
+                <ControlFlow data={data as any} />
+                <div className="text-xs text-gray-500 dark:text-gray-400">More graphs coming soon: dependency/call graph, CFG, PR risk.</div>
+              </div>
+            )}
+
+            {activeTab === 'lint' && (
+              <div className="space-y-4">
+                {filteredResults().map((r) => (
+                  <div key={r.filename} className="pixel-card p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <button
+                          onClick={() => toggleCollapsed(r.filename)}
+                          className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-700"
+                        >
+                          {collapsed[r.filename] ? 'Expand' : 'Collapse'}
+                        </button>
+                        <div className="text-sm font-semibold text-gray-800 dark:text-gray-100 truncate max-w-[60vw]" title={r.filename}>
+                          {r.filename}
+                        </div>
+                      </div>
                     </div>
-                    <div>
-                      <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Findings</h3>
-                      <ul className="space-y-1">
-                        {r.findings.map((f: any, idx: number) => (
-                          <li key={idx} className="text-sm text-gray-800 dark:text-gray-200">
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex-1">
-                                <span className="px-1.5 py-0.5 mr-2 rounded text-white text-xs bg-gray-600">{f.severity}</span>
-                                <span className="font-semibold">{f.rule}</span>: {f.message}
-                                {typeof f.line === 'number' && <span className="ml-1 text-gray-500">(line {f.line}{typeof f.endLine === 'number' ? ` - ${f.endLine}` : ''})</span>}
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <button
-                                  className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-700"
-                                  onClick={async () => {
-                                    setContextOpen(prev => ({ ...prev, [r.filename]: { ...(prev[r.filename]||{}), [idx]: !prev[r.filename]?.[idx] } }))
-                                    const open = !contextOpen[r.filename]?.[idx]
-                                    if (open && !findingContext[r.filename]?.[idx]) await loadFindingContext(r.filename, f, idx)
-                                  }}
-                                >
-                                  {contextOpen[r.filename]?.[idx] ? 'Hide code' : 'Show code'}
-                                </button>
-                                <button
-                                  className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-700 disabled:opacity-50"
-                                  disabled={!!genLoading[r.filename]?.[idx]}
-                                  onClick={() => generateSuggestionForFinding(r.filename, f, idx)}
-                                >
-                                  {genLoading[r.filename]?.[idx] ? 'Generating…' : 'Generate suggestion'}
-                                </button>
-                              </div>
-                            </div>
-                            {contextOpen[r.filename]?.[idx] && (
-                              <div className="mt-2">
-                                {contextLoading[r.filename]?.[idx] ? (
-                                  <div className="text-xs text-gray-500">Loading…</div>
-                                ) : (
-                                  <pre className="text-xs overflow-auto bg-gray-900 text-gray-100 p-2 rounded"><code>{findingContext[r.filename]?.[idx]?.snippet}</code></pre>
-                                )}
-                              </div>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">AI Suggestions</h3>
-                      <ul className="space-y-2">
-                        {r.suggestions.map((s: any, idx: number) => (
-                          <li key={idx} className="text-sm text-gray-800 dark:text-gray-200 border border-gray-200 dark:border-gray-800 rounded p-2">
-                            <div className="font-semibold mb-1 flex items-center justify-between gap-2">
-                              <span>{(s.type || 'improvement').toUpperCase()}: {s.message}</span>
-                              {s.suggestedCode && (
-                                <button className="text-xs px-2 py-1 border rounded border-gray-300 dark:border-gray-600" onClick={() => copyText(s.suggestedCode)}>
-                                  Copy code
-                                </button>
-                              )}
-                            </div>
-                            {s.explanation && <div className="text-xs text-gray-600 dark:text-gray-400 mb-2">{s.explanation}</div>}
-                            {/* Current vs Suggested view */}
-                            <div className="space-y-2">
-                              {typeof s.line === 'number' && (
-                                <div>
-                                  <button
-                                    className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-700"
-                                    onClick={async () => {
-                                      setContextOpenSug(prev => ({ ...prev, [r.filename]: { ...(prev[r.filename]||{}), [idx]: !prev[r.filename]?.[idx] } }))
-                                      const open = !contextOpenSug[r.filename]?.[idx]
-                                      if (open && !suggestionContext[r.filename]?.[idx]) await loadSuggestionContext(r.filename, s, idx)
-                                    }}
-                                  >
-                                    {contextOpenSug[r.filename]?.[idx] ? 'Hide current code' : 'Show current code'}
-                                  </button>
-                                  {s.suggestedCode && (
+
+                    {!collapsed[r.filename] && (
+                      <div className="mt-3 space-y-3">
+                        <div className="flex items-center gap-1 text-[10px]">
+                          {Object.entries(countsBySeverity(r)).map(([k,v]) => (
+                            <span key={k} className={`px-1.5 py-0.5 rounded text-white ${v>0?'':'opacity-30'}`} style={{backgroundColor:
+                              k==='critical'? '#b91c1c': k==='high'? '#dc2626': k==='medium'? '#f59e0b': '#10b981'}}>
+                              {k[0].toUpperCase()+k.slice(1)}: {v}
+                            </span>
+                          ))}
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Findings</h3>
+                          <ul className="space-y-1">
+                            {r.findings.map((f: any, idx: number) => (
+                              <li key={idx} className="text-sm text-gray-800 dark:text-gray-200">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex-1">
+                                    <span className="px-1.5 py-0.5 mr-2 rounded text-white text-xs bg-gray-600">{f.severity}</span>
+                                    <span className="font-semibold">{f.rule}</span>: {f.message}
+                                    {typeof f.line === 'number' && <span className="ml-1 text-gray-500">(line {f.line}{typeof f.endLine === 'number' ? ` - ${f.endLine}` : ''})</span>}
+                                  </div>
+                                  <div className="flex items-center gap-2">
                                     <button
-                                      className="ml-2 text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-700"
-                                      onClick={() => setDiffOpenSug(prev => ({ ...prev, [r.filename]: { ...(prev[r.filename]||{}), [idx]: !prev[r.filename]?.[idx] } }))}
+                                      className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-700"
+                                      onClick={async () => {
+                                        setContextOpen(prev => ({ ...prev, [r.filename]: { ...(prev[r.filename]||{}), [idx]: !prev[r.filename]?.[idx] } }))
+                                        const open = !contextOpen[r.filename]?.[idx]
+                                        if (open && !findingContext[r.filename]?.[idx]) await loadFindingContext(r.filename, f, idx)
+                                      }}
                                     >
-                                      {diffOpenSug[r.filename]?.[idx] ? 'Hide diff' : 'View diff'}
+                                      {contextOpen[r.filename]?.[idx] ? 'Hide code' : 'Show code'}
+                                    </button>
+                                    <button
+                                      className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-700 disabled:opacity-50"
+                                      disabled={!!genLoading[r.filename]?.[idx]}
+                                      onClick={() => generateSuggestionForFinding(r.filename, f, idx)}
+                                    >
+                                      {genLoading[r.filename]?.[idx] ? 'Generating…' : 'Generate suggestion'}
+                                    </button>
+                                  </div>
+                                </div>
+                                {contextOpen[r.filename]?.[idx] && (
+                                  <div className="mt-2">
+                                    {contextLoading[r.filename]?.[idx] ? (
+                                      <div className="text-xs text-gray-500">Loading…</div>
+                                    ) : (
+                                      <pre className="text-xs overflow-auto bg-gray-900 text-gray-100 p-2 rounded"><code>{findingContext[r.filename]?.[idx]?.snippet}</code></pre>
+                                    )}
+                                  </div>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">AI Suggestions</h3>
+                          <ul className="space-y-2">
+                            {r.suggestions.map((s: any, idx: number) => (
+                              <li key={idx} className="text-sm text-gray-800 dark:text-gray-200 border border-gray-200 dark:border-gray-800 rounded p-2">
+                                <div className="font-semibold mb-1 flex items-center justify-between gap-2">
+                                  <span>{(s.type || 'improvement').toUpperCase()}: {s.message}</span>
+                                  {s.suggestedCode && (
+                                    <button className="text-xs px-2 py-1 border rounded border-gray-300 dark:border-gray-600" onClick={() => copyText(s.suggestedCode)}>
+                                      Copy code
                                     </button>
                                   )}
-                                  {contextOpenSug[r.filename]?.[idx] && (
-                                    <div className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-2">
-                                      <div>
-                                        <div className="text-xs text-gray-500 mb-1">Current</div>
-                                        {contextLoadingSug[r.filename]?.[idx] ? (
-                                          <div className="text-xs text-gray-500">Loading…</div>
-                                        ) : (
-                                          <pre className="text-xs overflow-auto bg-gray-900 text-gray-100 p-2 rounded"><code>{suggestionContext[r.filename]?.[idx]?.snippet}</code></pre>
-                                        )}
-                                      </div>
+                                </div>
+                                {s.explanation && <div className="text-xs text-gray-600 dark:text-gray-400 mb-2">{s.explanation}</div>}
+                                {/* Current vs Suggested view */}
+                                <div className="space-y-2">
+                                  {typeof s.line === 'number' && (
+                                    <div>
+                                      <button
+                                        className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-700"
+                                        onClick={async () => {
+                                          setContextOpenSug(prev => ({ ...prev, [r.filename]: { ...(prev[r.filename]||{}), [idx]: !prev[r.filename]?.[idx] } }))
+                                          const open = !contextOpenSug[r.filename]?.[idx]
+                                          if (open && !suggestionContext[r.filename]?.[idx]) await loadSuggestionContext(r.filename, s, idx)
+                                        }}
+                                      >
+                                        {contextOpenSug[r.filename]?.[idx] ? 'Hide current code' : 'Show current code'}
+                                      </button>
                                       {s.suggestedCode && (
-                                        <div>
-                                          <div className="text-xs text-gray-500 mb-1">Suggested</div>
-                                          <pre className="text-xs overflow-auto bg-gray-900 text-gray-100 p-2 rounded"><code>{s.suggestedCode}</code></pre>
+                                        <button
+                                          className="ml-2 text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-700"
+                                          onClick={() => setDiffOpenSug(prev => ({ ...prev, [r.filename]: { ...(prev[r.filename]||{}), [idx]: !prev[r.filename]?.[idx] } }))}
+                                        >
+                                          {diffOpenSug[r.filename]?.[idx] ? 'Hide diff' : 'View diff'}
+                                        </button>
+                                      )}
+                                      {contextOpenSug[r.filename]?.[idx] && (
+                                        <div className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-2">
+                                          <div>
+                                            <div className="text-xs text-gray-500 mb-1">Current</div>
+                                            {contextLoadingSug[r.filename]?.[idx] ? (
+                                              <div className="text-xs text-gray-500">Loading…</div>
+                                            ) : (
+                                              <pre className="text-xs overflow-auto bg-gray-900 text-gray-100 p-2 rounded"><code>{suggestionContext[r.filename]?.[idx]?.snippet}</code></pre>
+                                            )}
+                                          </div>
+                                          {s.suggestedCode && (
+                                            <div>
+                                              <div className="text-xs text-gray-500 mb-1">Suggested</div>
+                                              <pre className="text-xs overflow-auto bg-gray-900 text-gray-100 p-2 rounded"><code>{s.suggestedCode}</code></pre>
+                                            </div>
+                                          )}
+                                        </div>
+                                      )}
+                                      {diffOpenSug[r.filename]?.[idx] && s.suggestedCode && (
+                                        <div className="mt-2">
+                                          {contextLoadingSug[r.filename]?.[idx]
+                                            ? <div className="text-xs text-gray-500">Loading…</div>
+                                            : renderUnifiedDiff(suggestionContext[r.filename]?.[idx]?.snippet || '', s.suggestedCode)
+                                          }
+                                        </div>
+                                      )}
+                                      {s.suggestedCode && (
+                                        <div className="mt-2">
+                                          <button
+                                            className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-700 disabled:opacity-50"
+                                            disabled={applyLoading[r.filename]?.[idx] || !token || !repoFullName}
+                                            onClick={() => applySuggestion(r.filename, s, idx)}
+                                          >
+                                            {applyLoading[r.filename]?.[idx] ? 'Applying…' : 'Apply & Push'}
+                                          </button>
                                         </div>
                                       )}
                                     </div>
                                   )}
-                                  {diffOpenSug[r.filename]?.[idx] && s.suggestedCode && (
-                                    <div className="mt-2">
-                                      {contextLoadingSug[r.filename]?.[idx]
-                                        ? <div className="text-xs text-gray-500">Loading…</div>
-                                        : renderUnifiedDiff(suggestionContext[r.filename]?.[idx]?.snippet || '', s.suggestedCode)
-                                      }
-                                    </div>
-                                  )}
-                                  {s.suggestedCode && (
-                                    <div className="mt-2">
-                                      <button
-                                        className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-700 disabled:opacity-50"
-                                        disabled={applyLoading[r.filename]?.[idx] || !token || !repoFullName}
-                                        onClick={() => applySuggestion(r.filename, s, idx)}
-                                      >
-                                        {applyLoading[r.filename]?.[idx] ? 'Applying…' : 'Apply & Push'}
-                                      </button>
-                                    </div>
+                                  {!s.line && s.suggestedCode && (
+                                    <pre className="text-xs overflow-auto bg-gray-900 text-gray-100 p-2 rounded"><code>{s.suggestedCode}</code></pre>
                                   )}
                                 </div>
-                              )}
-                              {!s.line && s.suggestedCode && (
-                                <pre className="text-xs overflow-auto bg-gray-900 text-gray-100 p-2 rounded"><code>{s.suggestedCode}</code></pre>
-                              )}
+                                {typeof s.line === 'number' && <div className="text-xs text-gray-500 mt-1">Line {s.line}{typeof s.endLine === 'number' ? ` - ${s.endLine}` : ''}</div>}
+                              </li>
+                            ))}
+                          </ul>
+                          {/* Code search in this file */}
+                          <div className="mt-4 border-t border-gray-200 dark:border-gray-800 pt-3">
+                            <div className="flex items-center gap-2">
+                              <input
+                                className="flex-1 px-2 py-1 rounded border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm"
+                                placeholder="Quick search in this file"
+                                value={codeQuery[r.filename] || ''}
+                                onChange={(e) => setCodeQuery(prev => ({ ...prev, [r.filename]: e.target.value }))}
+                              />
+                              <button
+                                className="px-2 py-1 text-xs rounded border border-gray-300 dark:border-gray-700 disabled:opacity-50"
+                                onClick={() => searchInFile(r.filename)}
+                                disabled={!codeQuery[r.filename]}
+                              >
+                                {codeLoading[r.filename] ? 'Searching…' : 'Search'}
+                              </button>
                             </div>
-                            {typeof s.line === 'number' && <div className="text-xs text-gray-500 mt-1">Line {s.line}{typeof s.endLine === 'number' ? ` - ${s.endLine}` : ''}</div>}
-                          </li>
-                        ))}
-                      </ul>
-                      {/* Code search in this file */}
-                      <div className="mt-4 border-t border-gray-200 dark:border-gray-800 pt-3">
-                        <div className="flex items-center gap-2">
-                          <input
-                            className="flex-1 px-2 py-1 rounded border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm"
-                            placeholder="Quick search in this file"
-                            value={codeQuery[r.filename] || ''}
-                            onChange={(e) => setCodeQuery(prev => ({ ...prev, [r.filename]: e.target.value }))}
-                          />
-                          <button
-                            className="px-2 py-1 text-xs rounded border border-gray-300 dark:border-gray-700 disabled:opacity-50"
-                            onClick={() => searchInFile(r.filename)}
-                            disabled={!codeQuery[r.filename]}
-                          >
-                            {codeLoading[r.filename] ? 'Searching…' : 'Search'}
-                          </button>
+                            {codeLoading[r.filename] && (
+                              <div className="space-y-2">
+                                {Array.from({ length: 2 }).map((_, i) => (
+                                  <div key={i} className="p-2 rounded border border-gray-200 dark:border-gray-800">
+                                    <div className="h-3 w-1/5 bg-gray-200 dark:bg-gray-800 animate-pulse mb-2" />
+                                    <div className="h-3 w-full bg-gray-200 dark:bg-gray-800 animate-pulse" />
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {codeHits[r.filename]?.length ? (
+                              <div className="space-y-2">
+                                {codeHits[r.filename].map((m, idx) => (
+                                  <div key={idx} className="p-2 rounded border border-gray-200 dark:border-gray-800">
+                                    <div className="text-xs text-gray-500">Line {m.line}</div>
+                                    <pre className="text-xs whitespace-pre-wrap">{m.snippet}</pre>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="text-xs text-gray-500">{codeQuery[r.filename] ? (codeLoading[r.filename] ? 'Searching…' : 'No matches') : 'Enter query to search file contents'}</div>
+                            )}
+                          </div>
                         </div>
-                        {codeLoading[r.filename] && (
-                          <div className="space-y-2">
-                            {Array.from({ length: 2 }).map((_, i) => (
-                              <div key={i} className="p-2 rounded border border-gray-200 dark:border-gray-800">
-                                <div className="h-3 w-1/5 bg-gray-200 dark:bg-gray-800 animate-pulse mb-2" />
-                                <div className="h-3 w-full bg-gray-200 dark:bg-gray-800 animate-pulse" />
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        {codeHits[r.filename]?.length ? (
-                          <div className="space-y-2">
-                            {codeHits[r.filename].map((m, idx) => (
-                              <div key={idx} className="p-2 rounded border border-gray-200 dark:border-gray-800">
-                                <div className="text-xs text-gray-500">Line {m.line}</div>
-                                <pre className="text-xs whitespace-pre-wrap">{m.snippet}</pre>
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="text-xs text-gray-500">{codeQuery[r.filename] ? (codeLoading[r.filename] ? 'Searching…' : 'No matches') : 'Enter query to search file contents'}</div>
-                        )}
                       </div>
-                    </div>
+                    )}
                   </div>
-                )}
+                ))}
               </div>
-            ))}
-          </div>
+            )}
+          </>
         )}
 
         {/* Hidden container for html2pdf generation */}

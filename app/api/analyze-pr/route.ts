@@ -3,6 +3,7 @@ import { GitHubPATClient } from '@/lib/github-pat'
 import { StaticAnalyzer } from '@/lib/analysis/static-analyzer'
 import { EmbeddingService, chunkText, cosineSimilarity } from '@/lib/embeddings'
 import { GoogleGenerativeAI } from '@google/generative-ai'
+import path from 'path'
 
 function detectLanguage(filename: string): string {
   const lower = filename.toLowerCase()
@@ -114,6 +115,53 @@ export async function POST(req: NextRequest) {
 
     const results: any[] = []
 
+    // Simple import extraction and resolution (mirrors analyze-repo)
+    const KNOWN_EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.json', '.md']
+    const toPosix = (p: string) => p.split('\\').join('/')
+    const resolveRelative = (fromFile: string, spec: string, allFiles: string[]) => {
+      const fromDir = toPosix(path.posix.dirname(fromFile))
+      const base = toPosix(path.posix.normalize(path.posix.join(fromDir, spec)))
+      if (allFiles.includes(base)) return base
+      for (const ext of KNOWN_EXTS) {
+        if (allFiles.includes(base + ext)) return base + ext
+        if (allFiles.includes(path.posix.join(base, 'index' + ext))) return toPosix(path.posix.join(base, 'index' + ext))
+      }
+      return null
+    }
+    const pyModuleToPath = (mod: string, allFiles: string[]) => {
+      const rel = toPosix(mod.replace(/\./g, '/'))
+      const candidates = [rel + '.py', path.posix.join(rel, '__init__.py')]
+      for (const c of candidates) if (allFiles.includes(c)) return c
+      return null
+    }
+    const extractImports = (content: string, filename: string, lang: string, allFiles: string[]) => {
+      const imports: string[] = []
+      if (lang === 'javascript' || lang === 'typescript') {
+        const re = /(?:import\s+[^'"\n]+from\s*['\"]([^'\"]+)['\"]|require\(\s*['\"]([^'\"]+)['\"]\s*\)|import\(\s*['\"]([^'\"]+)['\"]\s*\))/g
+        let m: RegExpExecArray | null
+        while ((m = re.exec(content))) {
+          const spec = m[1] || m[2] || m[3]
+          if (!spec) continue
+          if (spec.startsWith('./') || spec.startsWith('../')) {
+            const resolved = resolveRelative(filename, spec, allFiles)
+            if (resolved) imports.push(resolved)
+          }
+        }
+      } else if (lang === 'python') {
+        const lines = content.split('\n')
+        for (const line of lines) {
+          const m1 = line.match(/^\s*from\s+([\w\.]+)\s+import\s+/)
+          const m2 = line.match(/^\s*import\s+([\w\.]+)/)
+          const mod = (m1 && m1[1]) || (m2 && m2[1])
+          if (mod) {
+            const resolved = pyModuleToPath(mod, allFiles)
+            if (resolved) imports.push(resolved)
+          }
+        }
+      }
+      return Array.from(new Set(imports))
+    }
+
     // Pre-filter files: remove deleted, keep common text code files only
     const supported = (files as any[])
       .filter(f => f.status !== 'removed')
@@ -127,6 +175,7 @@ export async function POST(req: NextRequest) {
       })
       .slice(0, LIMITS.MAX_FILES)
 
+    const allFiles = supported.map(f => String((f as any).filename))
     for (const f of supported) {
       const filename = (f as any).filename as string
       const lang = detectLanguage(filename)
@@ -147,7 +196,15 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      results.push({ filename, language: lang, findings: analysis.findings, metrics: analysis.metrics, suggestions })
+      const imports = extractImports(content, filename, lang, allFiles)
+      const fnNames = new Set((analysis as any).callGraph?.map((n: any) => n.name) || [])
+      const callEdges = [] as Array<{ from: string; to: string }>
+      for (const n of ((analysis as any).callGraph || [])) {
+        for (const callee of n.calls || []) {
+          if (fnNames.has(callee)) callEdges.push({ from: n.name, to: callee })
+        }
+      }
+      results.push({ filename, language: lang, findings: analysis.findings, metrics: analysis.metrics, suggestions, graphs: { dependencies: { imports }, calls: callEdges, cfg: (analysis as any).cfg || [] } })
     }
 
     return NextResponse.json({ pr: { number: pr.number, title: pr.title, head: pr.head.sha }, results })
