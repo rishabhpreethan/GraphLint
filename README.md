@@ -2,7 +2,7 @@
 
 ## Link to [GraphLint](https://graphlint.vercel.app/)
 
-GraphLint is an intelligent code review tool powered by static analysis and Gemini. It runs fully on Vercel’s free tier: no database, no queues, no vector DB, no paid services. Bring your own GitHub Personal Access Token (PAT) at runtime.
+GraphLint is an intelligent code review tool powered by static analysis and Gemini. Bring your own GitHub Personal Access Token (PAT) at runtime.
 
 <p align="center">
   <img src="./graphlintlogo3.png" alt="GraphLint Logo" width="540" />
